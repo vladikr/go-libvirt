@@ -59,6 +59,50 @@ func TestDefineStateLookupAndXML(t *testing.T) {
 	}
 }
 
+func TestScreenshotReadsReplyPackets(t *testing.T) {
+	server, clientConn := net.Pipe()
+	go func() {
+		defer server.Close()
+		for {
+			pkt, err := readPacket(server)
+			if err != nil {
+				return
+			}
+			switch pkt.proc {
+			case procAuthList:
+				_ = writePacket(server, Program, typeReply, pkt.proc, pkt.serial, statusOK, xdrU32(1, authNone), nil)
+			case procConnectOpen:
+				_ = writePacket(server, Program, typeReply, pkt.proc, pkt.serial, statusOK, nil, nil)
+			case procDomainScreenshot:
+				mime := "image/png"
+				var payload buf
+				payload.optStr(&mime)
+				_ = writePacket(server, Program, typeReply, pkt.proc, pkt.serial, statusOK, payload.b, nil)
+				_ = writePacket(server, Program, typeReply, pkt.proc, pkt.serial, statusContinue, []byte("PNG"), nil)
+				_ = writePacket(server, Program, typeReply, pkt.proc, pkt.serial, statusOK, nil, nil)
+				return
+			default:
+				t.Errorf("unexpected procedure %d", pkt.proc)
+				return
+			}
+		}
+	}()
+	client, err := New(clientConn, "qemu:///system")
+	if err != nil {
+		server.Close()
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	gotMime, image, err := client.Screenshot(Domain{Name: "test", ID: 1}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotMime != "image/png" || string(image) != "PNG" {
+		t.Fatalf("screenshot mime %q image %q", gotMime, image)
+	}
+}
+
 func TestLifecycleEvent(t *testing.T) {
 	server, client := dialFake(t, func(proc uint32, payload []byte) (uint32, []byte) {
 		switch proc {
